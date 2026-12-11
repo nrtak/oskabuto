@@ -106,6 +106,42 @@ jobs:
           set -euo pipefail
           xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/PrivacyGuard-export/PrivacyGuard.ipa" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+      - name: Check internal TestFlight availability
+        env:
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+        run: |
+          PYTHONPATH=tools python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import time
+          from urllib.parse import urlencode
+          from prepare_distribution import AppleAPI
+
+          key = Path.home() / '.appstoreconnect/private_keys' / ('AuthKey_' + os.environ['ASC_KEY_ID'] + '.p8')
+          apps = AppleAPI(key).listing('/v1/apps', {'filter[bundleId]': os.environ['APP_BUNDLE_ID']})
+          if len(apps) != 1:
+              raise SystemExit('Could not identify the uploaded app in App Store Connect.')
+          number = os.environ['APP_BUILD_NUMBER']
+          query = urlencode({'filter[app]': apps[0]['id'], 'filter[version]': number,
+                             'include': 'betaGroups', 'fields[betaGroups]': 'isInternalGroup',
+                             'fields[builds]': 'version,processingState,betaGroups,expired'})
+          for attempt in range(30):
+              response = AppleAPI(key).request('/v1/builds?' + query)
+              for build in response['data']:
+                  state = build['attributes']['processingState']
+                  if state in ('FAILED', 'INVALID'):
+                      raise SystemExit(f'Apple reported {state} for build {number}.')
+                  internal = {group['id'] for group in response.get('included', [])
+                              if group['type'] == 'betaGroups' and group['attributes']['isInternalGroup']}
+                  groups = build.get('relationships', {}).get('betaGroups', {}).get('data', [])
+                  if state == 'VALID' and not build['attributes']['expired'] and any(g['id'] in internal for g in groups):
+                      print(f"Confirmed internal TestFlight build {number} ({build['id']}).")
+                      raise SystemExit(0)
+              if attempt < 29:
+                  time.sleep(30)
+          print(f'::warning::Build {number} was uploaded. Internal TestFlight availability is still unconfirmed.')
+          PY
       - name: Remove signing credentials
         if: always()
         env:
