@@ -17,7 +17,7 @@ struct DeviceSecurityView: View {
                 LabeledContent(biometricName) { StatusLabel(status: biometrics) }
             }
             Section("Software update") {
-                LabeledContent("Installed version") { StatusLabel(status: .verified("\(UIDevice.current.systemName) \(UIDevice.current.systemVersion) · verified")) }
+                LabeledContent("Installed version", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
                 Button(checkingRelease ? "Checking Apple’s releases…" : "Check for a newer release") {
                     checkingRelease = true
                     Task {
@@ -25,12 +25,13 @@ struct DeviceSecurityView: View {
                         checkingRelease = false
                     }
                 }.disabled(checkingRelease)
-                if checkingRelease { ProgressView("Checking") }
-                else if let releaseResult { StatusLabel(status: releaseResult) }
+                if !checkingRelease, let releaseResult { StatusLabel(status: releaseResult) }
                 Text("This downloads Apple’s public release list. Kabuto compares your model and version locally.").font(.footnote)
             }
-            Section("Check in Settings · guided") {
-                SettingsSteps(steps: ["Open Settings.", "Tap General.", "Open Software Update to see available updates."])
+            Section {
+                DisclosureGroup("Check in Settings") {
+                    SettingsSteps(steps: ["Open Settings.", "Tap General.", "Open Software Update to see available updates."])
+                }
             }
         }
         .navigationTitle("Device Security").navigationBarTitleDisplayMode(.inline)

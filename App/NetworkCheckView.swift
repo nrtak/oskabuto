@@ -7,14 +7,18 @@ struct NetworkCheckView: View {
     var body: some View {
         List {
             Section("Current connection") {
-                LabeledContent("Network path") { StatusLabel(status: connectionStatus) }
+                LabeledContent("Connection") { StatusLabel(status: connectionStatus) }
                 if let path, path.status == .satisfied {
                     LabeledContent("Connection type", value: interfaceNames(path))
                 }
             }
-            Section("Wi-Fi security · guided") {
-                StatusLabel(status: .unverified("Wi-Fi security not verified"))
-                SettingsSteps(steps: ["Open Wi-Fi in Settings.", "Tap the info button beside your network.", "Look for Weak Security or Privacy Warning."])
+            if let path, path.status == .satisfied, path.usesInterfaceType(.wifi) {
+                Section("Wi-Fi security") {
+                    StatusLabel(status: .unverified("Wi-Fi security not verified"))
+                    DisclosureGroup("Check in Settings") {
+                        SettingsSteps(steps: ["Open Wi-Fi in Settings.", "Tap the info button beside your network.", "Look for Weak Security or Privacy Warning."])
+                    }
+                }
             }
         }
         .navigationTitle("Network Check").navigationBarTitleDisplayMode(.inline)

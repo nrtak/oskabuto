@@ -176,56 +176,71 @@ struct MessageDemoView: View {
             DisclosureGroup("Check in Settings") {
                 SettingsSteps(steps: ["Open Messages settings.", "Find the settings for unknown senders or text message filtering.", "Select Kabuto as the SMS filter."])
             }
-            NavigationLink("Check a message") { MessageCheckView() }
+            NavigationLink("Check a message") { SafetyToolView(tool: .message) }
             Text("Applies to eligible SMS and MMS from unknown senders. Filtering runs on your device.").font(.footnote)
         }.navigationTitle("Message Filter")
     }
 }
 
-struct TextSafetyView: View {
+private struct CheckDraft<Result> {
+    var text = "" {
+        didSet { if text != oldValue { result = nil } }
+    }
+    var result: Result?
+}
+
+struct SafetyToolView: View {
+    enum Tool { case linkAndMessage, message, qr }
     private enum Mode: Hashable { case link, message }
+    var tool = Tool.linkAndMessage
     @State private var mode = Mode.link
+    @State private var address = CheckDraft<SafetyResult>()
+    @State private var message = CheckDraft<MessageCheck>()
+
     var body: some View {
         VStack(spacing: 0) {
-            Picker("What to check", selection: $mode) {
-                Text("Link").tag(Mode.link)
-                Text("Message").tag(Mode.message)
-            }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
-            switch mode {
-            case .link: CheckerView()
-            case .message: MessageCheckView()
+            if tool == .linkAndMessage {
+                Picker("What to check", selection: $mode) {
+                    Text("Link").tag(Mode.link)
+                    Text("Message").tag(Mode.message)
+                }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical, 8)
+            }
+            if tool == .message || (tool == .linkAndMessage && mode == .message) {
+                MessageCheckView(draft: $message)
+            } else {
+                CheckerView(qrMode: tool == .qr, draft: $address)
             }
         }
     }
 }
 
-struct MessageCheckView: View {
-    @State private var text = ""
-    @State private var checkedText: String?
+private struct MessageCheckView: View {
+    @Binding var draft: CheckDraft<MessageCheck>
     @FocusState private var editing: Bool
     var body: some View {
         Form {
             Section("Message text") {
-                TextField("Paste or type a message", text: $text, axis: .vertical)
+                TextField("Paste or type a message", text: $draft.text, axis: .vertical)
                     .lineLimit(2...8).focused($editing).accessibilityIdentifier("messageInput")
-                PasteButton(payloadType: String.self) { items in if let first = items.first { text = first } }
-                Button("Check message") { editing = false; checkedText = text }
+                PasteButton(payloadType: String.self) { items in if let first = items.first { draft.text = first } }
+                Button("Check message") {
+                    editing = false
+                    draft.result = SafetyEngine.checkMessage(draft.text)
+                }
                     .modifier(KabutoPrimaryAction())
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if checkedText == text { MessageResultSection(result: SafetyEngine.checkMessage(text)) }
+            if let result = draft.result { MessageResultSection(result: result) }
             Text("Message checks run on this device. The message and its result stay out of Activity.").font(.footnote)
         }
         .navigationTitle("Check a message").navigationBarTitleDisplayMode(.inline)
-        .onChange(of: text) { _, _ in checkedText = nil }
     }
 }
 
-struct CheckerView: View {
+private struct CheckerView: View {
     @EnvironmentObject var state: AppState
-    var qrMode = false
-    @State private var input = ""
-    @State private var checked: (input: String, result: SafetyResult)?
+    let qrMode: Bool
+    @Binding var draft: CheckDraft<SafetyResult>
     @State private var scanning = false
     @State private var photoSession = UUID()
     @FocusState private var editing: Bool
@@ -238,28 +253,30 @@ struct CheckerView: View {
                         photoSession = UUID()
                         scanning = true
                     }
-                    QRPhotoPicker(onStart: { editing = false; checked = nil }) { value in
-                        input = value
+                    QRPhotoPicker(onStart: { editing = false; draft.result = nil }) { value in
+                        draft.text = value
                         check(value)
                     }
                     .id(photoSession)
                 }
-                TextField(qrMode ? "Enter QR contents" : "Enter a web address",
-                          text: $input, axis: .vertical)
+                TextField(qrMode ? "Enter QR contents" : "https://example.com",
+                          text: $draft.text, axis: .vertical)
+                    .accessibilityLabel(qrMode ? "QR contents" : "Web address")
+                    .keyboardType(qrMode ? .default : .URL)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().focused($editing)
                     .accessibilityIdentifier("checkerInput")
                 PasteButton(payloadType: String.self) { values in
-                    if let first = values.first { input = first }
+                    if let first = values.first { draft.text = first }
                 }
                 Button("Check locally") {
                     if qrMode { photoSession = UUID() }
-                    check(input)
+                    check(draft.text)
                 }
                     .modifier(KabutoPrimaryAction())
-                    .disabled(input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if let checked, checked.input == input {
-                CheckResultSection(result: checked.result, qrContents: qrMode ? checked.input : nil)
+            if let result = draft.result {
+                CheckResultSection(result: result, qrContents: qrMode ? draft.text : nil)
             }
             Section {
                 Text("Kabuto checks the text on this device. Your links and QR contents stay out of Activity.")
@@ -268,16 +285,15 @@ struct CheckerView: View {
                 }
             }.font(.footnote).foregroundStyle(.secondary)
         }
-        .onChange(of: input) { _, newValue in
+        .onChange(of: draft.text) { _, _ in
             if qrMode { photoSession = UUID() }
-            if let checked, checked.input != newValue { self.checked = nil }
         }
         .scrollDismissesKeyboard(.interactively)
         .navigationTitle(qrMode ? "QR Safety Scanner" : "Link Checker")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $scanning) {
             QRScanner { value in
-                input = value
+                draft.text = value
                 scanning = false
                 check(value)
             }
@@ -287,7 +303,7 @@ struct CheckerView: View {
     private func check(_ input: String) {
         editing = false
         let value = SafetyEngine.check(input)
-        checked = (input, value)
+        draft.result = value
         state.record("\(qrMode ? "QR" : "Link") check: \(value.title)")
     }
 }

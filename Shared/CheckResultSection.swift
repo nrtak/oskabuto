@@ -57,9 +57,9 @@ struct MessageResultSection: View {
             StatusLabel(status: result.matchesJunkRule ? .attention("Possible scam") : .unverified("Sender not verified"))
                 .font(.headline)
             if result.urgency == nil && result.request == nil { Text("No local warning found.") }
-            if let phrase = result.urgency { Text("Urgency cue · “\(phrase)”") }
+            if let phrase = result.urgency { Text("Uses urgent wording such as “\(phrase)”.") }
             if let phrase = result.request {
-                Text(phrase.hasSuffix("://") ? "Contains a web link." : "Sensitive request cue · “\(phrase)”")
+                Text(phrase.hasSuffix("://") ? "Includes a web link." : "Mentions “\(phrase)”.")
             }
             Text(result.advice)
         }

@@ -9,13 +9,20 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 20) {
                 brandHeader
 
+                homeSection("Safety Tools") {
+                    actionLayout {
+                        actionCard("Check a link or message", symbol: "link") { SafetyToolView() }
+                        actionCard("Scan a QR code", symbol: "qrcode.viewfinder") { SafetyToolView(tool: .qr) }
+                    }
+                }
+
                 homeSection("Device Security") {
                     VStack(spacing: 0) {
-                        reviewRow("Check this device", detail: "Screen lock · \(UIDevice.current.systemName) \(UIDevice.current.systemVersion) installed", symbol: "iphone") {
+                        reviewRow("Check this device", detail: "Screen lock and software updates", symbol: "iphone") {
                             DeviceSecurityView()
                         }
                         rowDivider
-                        reviewRow("Network Check", detail: "Connection type and guided Wi-Fi review", symbol: "wifi") {
+                        reviewRow("Network Check", detail: "Connection type and Wi-Fi settings", symbol: "wifi") {
                             NetworkCheckView()
                         }
                         rowDivider
@@ -24,13 +31,6 @@ struct HomeView: View {
                         }
                     }
                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
-                }
-
-                homeSection("Safety Tools") {
-                    actionLayout {
-                        actionCard("Check a link or message", symbol: "link") { TextSafetyView() }
-                        actionCard("Scan a QR code", symbol: "qrcode.viewfinder") { CheckerView(qrMode: true) }
-                    }
                 }
             }
             .frame(maxWidth: 620)
@@ -45,19 +45,22 @@ struct HomeView: View {
     }
 
     private var brandHeader: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let layout = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 14))
+        return layout {
             Image("AppMark")
                 .resizable().scaledToFit()
                 .frame(width: 46, height: 46)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             Text("Kabuto Mobile Security")
-                .font(.largeTitle.bold())
+                .font(.title.bold())
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 10)
-        .padding(.top, 24)
+        .padding(.top, 16)
         .padding(.bottom, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .topLeading) {

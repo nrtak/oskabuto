@@ -152,6 +152,32 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "gift card")).count > 0)
     }
 
+    func testSwitchingCheckModesPreservesDraftsAndResults() {
+        openHomeAction("Check a link or message")
+        let url = "https://example.org"
+        let link = app.descendants(matching: .any)["checkerInput"].firstMatch
+        link.tap()
+        link.typeText(url)
+        app.buttons["Check locally"].tap()
+        let modes = app.segmentedControls.buttons
+        modes["Message"].tap()
+        let message = app.descendants(matching: .any)["messageInput"].firstMatch
+        let sample = "Urgent: send a gift card"
+        message.tap()
+        message.typeText(sample)
+        app.buttons["Check message"].tap()
+
+        modes["Link"].tap()
+        XCTAssertEqual(link.value as? String, url)
+        XCTAssertEqual(app.staticTexts["resultDomain"].label, "example.org")
+        modes["Message"].tap()
+        XCTAssertEqual(message.value as? String, sample)
+        XCTAssertTrue(app.staticTexts["Possible scam"].exists)
+        message.tap()
+        message.typeText(".")
+        XCTAssertFalse(app.staticTexts["Possible scam"].exists)
+    }
+
     func testProvidersAreVisibleAndSelectable() {
         app.tabBars.buttons["Protection"].tap()
         openHomeAction("Web Protection")
