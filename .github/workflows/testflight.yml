@@ -2,6 +2,11 @@ name: Upload to TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      check_build:
+        description: Optional existing build number to check without uploading
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ concurrency:
 
 jobs:
   upload:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && inputs.check_build == ''
     runs-on: xcode-27
     timeout-minutes: 45
     env:
@@ -106,42 +111,6 @@ jobs:
           set -euo pipefail
           xcrun altool --upload-app --type ios --file "$RUNNER_TEMP/PrivacyGuard-export/PrivacyGuard.ipa" \
             --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-      - name: Check internal TestFlight availability
-        env:
-          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-        run: |
-          PYTHONPATH=tools python3 - <<'PY'
-          from pathlib import Path
-          import os
-          import time
-          from urllib.parse import urlencode
-          from prepare_distribution import AppleAPI
-
-          key = Path.home() / '.appstoreconnect/private_keys' / ('AuthKey_' + os.environ['ASC_KEY_ID'] + '.p8')
-          apps = AppleAPI(key).listing('/v1/apps', {'filter[bundleId]': os.environ['APP_BUNDLE_ID']})
-          if len(apps) != 1:
-              raise SystemExit('Could not identify the uploaded app in App Store Connect.')
-          number = os.environ['APP_BUILD_NUMBER']
-          query = urlencode({'filter[app]': apps[0]['id'], 'filter[version]': number,
-                             'include': 'betaGroups', 'fields[betaGroups]': 'isInternalGroup',
-                             'fields[builds]': 'version,processingState,betaGroups,expired'})
-          for attempt in range(30):
-              response = AppleAPI(key).request('/v1/builds?' + query)
-              for build in response['data']:
-                  state = build['attributes']['processingState']
-                  if state in ('FAILED', 'INVALID'):
-                      raise SystemExit(f'Apple reported {state} for build {number}.')
-                  internal = {group['id'] for group in response.get('included', [])
-                              if group['type'] == 'betaGroups' and group['attributes']['isInternalGroup']}
-                  groups = build.get('relationships', {}).get('betaGroups', {}).get('data', [])
-                  if state == 'VALID' and not build['attributes']['expired'] and any(g['id'] in internal for g in groups):
-                      print(f"Confirmed internal TestFlight build {number} ({build['id']}).")
-                      raise SystemExit(0)
-              if attempt < 29:
-                  time.sleep(30)
-          print(f'::warning::Build {number} was uploaded. Internal TestFlight availability is still unconfirmed.')
-          PY
       - name: Remove signing credentials
         if: always()
         env:
@@ -162,4 +131,75 @@ jobs:
                   if path.parent in allowed and path.suffix == '.mobileprovision': path.unlink(missing_ok=True)
           for name in ['PrivacyGuard-existing.mobileprovision', 'PrivacyGuard-candidate.mobileprovision', 'PrivacyGuard-signing.json', 'PrivacyGuard-installed-profiles.json', 'PrivacyGuard-ExportOptions.plist']:
               (temp / name).unlink(missing_ok=True)
+          PY
+
+  availability:
+    needs: upload
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && (needs.upload.result == 'success' || inputs.check_build != '')
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check internal TestFlight availability
+        env:
+          APP_BUNDLE_ID: ${{ vars.APP_BUNDLE_ID }}
+          APP_BUILD_NUMBER: ${{ inputs.check_build || format('1000.{0}.{1}', github.run_number, github.run_attempt) }}
+          ASC_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          ASC_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          PYTHONPATH=tools python3 -u - <<'PY'
+          import os
+          import re
+          import tempfile
+          import time
+          from pathlib import Path
+          from urllib.parse import urlencode
+          from prepare_distribution import AppleAPI
+
+          number = os.environ['APP_BUILD_NUMBER']
+          if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,2}', number):
+              raise SystemExit('Invalid build number.')
+          secret = os.environ.pop('ASC_PRIVATE_KEY')
+          def client():
+              with tempfile.NamedTemporaryFile(mode='w') as key:
+                  key.write(secret)
+                  key.flush()
+                  return AppleAPI(Path(key.name))
+
+          api = client()
+          apps = api.listing('/v1/apps', {'filter[bundleId]': os.environ['APP_BUNDLE_ID']})
+          if len(apps) != 1:
+              raise SystemExit('Could not identify the uploaded app.')
+          app_id = apps[0]['id']
+          query = urlencode({'filter[app]': app_id, 'filter[version]': number,
+                             'include': 'buildBetaDetail,betaGroups', 'fields[betaGroups]': 'isInternalGroup',
+                             'fields[buildBetaDetails]': 'internalBuildState'})
+          prev_status = None
+          for attempt in range(30):
+              api = client()
+              response = api.request('/v1/builds?' + query)
+              for build in response['data']:
+                  state = build['attributes']['processingState']
+                  included = response.get('included', [])
+                  beta = next((r['attributes']['internalBuildState'] for r in included if r['type'] == 'buildBetaDetails'), None)
+                  if (state, beta) != prev_status:
+                      print(f'Build {number} ({build["id"]}): processing={state}, internal={beta}.')
+                      prev_status = (state, beta)
+                  if state in ('FAILED', 'INVALID') or build['attributes']['expired'] or beta in ('EXPIRED', 'PROCESSING_EXCEPTION', 'MISSING_EXPORT_COMPLIANCE'):
+                      raise SystemExit('The build needs attention in App Store Connect.')
+                  if state == 'VALID' and beta == 'IN_BETA_TESTING':
+                      print(f'Confirmed internal TestFlight build {number} ({build["id"]}).')
+                      raise SystemExit(0)
+                  if state == 'VALID' and beta == 'READY_FOR_BETA_TESTING':
+                      group_ids = {r['id'] for r in included if r['type'] == 'betaGroups' and r['attributes']['isInternalGroup']}
+                      groups = api.listing(f'/v1/apps/{app_id}/betaGroups', {'fields[betaGroups]': 'isInternalGroup,hasAccessToAllBuilds'})
+                      if any(g['attributes']['isInternalGroup'] and (g['id'] in group_ids or g['attributes']['hasAccessToAllBuilds']) for g in groups):
+                          print(f'Internal group has access to ready build {number} ({build["id"]}).')
+                          raise SystemExit(0)
+              if attempt < 29:
+                  time.sleep(30)
+          raise SystemExit(f'Internal availability for build {number} is still unconfirmed.')
           PY
