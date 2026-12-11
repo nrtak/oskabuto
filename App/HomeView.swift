@@ -5,7 +5,17 @@ struct HomeView: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private var highLegibility: Bool { textSize.isAccessibilitySize || contrast == .increased }
+
     var body: some View {
+        if #available(iOS 26, *), highLegibility {
+            homeContent.scrollEdgeEffectHidden(true, for: .bottom)
+        } else {
+            homeContent
+        }
+    }
+
+    private var homeContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 brandHeader
@@ -88,7 +98,7 @@ struct HomeView: View {
     private func homeSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(highLegibility ? Color.primary : Color.secondary)
                 .padding(.horizontal, 10).accessibilityAddTraits(.isHeader)
             content()
         }
@@ -122,7 +132,7 @@ struct HomeView: View {
             }
             .foregroundStyle(Color(uiColor: .label))
             .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(ActionSurface(solid: reduceTransparency || contrast == .increased || textSize.isAccessibilitySize))
+            .modifier(ActionSurface(solid: reduceTransparency || highLegibility))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -136,7 +146,7 @@ struct HomeView: View {
                     .background(Color.primary.opacity(0.06), in: Circle()).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.headline)
-                    Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                    Text(detail).font(.subheadline).foregroundStyle(highLegibility ? Color.primary : Color.secondary)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true)
