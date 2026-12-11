@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         ScrollView {
@@ -104,16 +105,25 @@ struct HomeView: View {
     private func actionCard<Destination: View>(_ title: String, symbol: String,
                                                @ViewBuilder destination: () -> Destination) -> some View {
         NavigationLink(destination: destination()) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: symbol).font(.title3.weight(.semibold))
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
-                }.accessibilityHidden(true)
-                Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Group {
+                if textSize.isAccessibilitySize {
+                    Label(title, systemImage: symbol)
+                        .font(.headline).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Image(systemName: symbol).font(.title3.weight(.semibold))
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        }.accessibilityHidden(true)
+                        Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
+            .foregroundStyle(Color(uiColor: .label))
             .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .modifier(ActionSurface(solid: reduceTransparency)).contentShape(Rectangle())
+            .modifier(ActionSurface(solid: reduceTransparency || contrast == .increased || textSize.isAccessibilitySize))
+            .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
 
