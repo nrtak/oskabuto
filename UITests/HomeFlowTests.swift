@@ -12,8 +12,15 @@ final class HomeFlowTests: XCTestCase {
 
     private func openAction(_ title: String) {
         let button = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", title)).firstMatch
+        tapVisible(button, title)
+    }
+
+    private func tapVisible(_ button: XCUIElement, _ title: String) {
         for _ in 0..<3 {
-            if button.waitForExistence(timeout: 2) && button.isHittable { break }
+            if button.waitForExistence(timeout: 5) && button.isHittable {
+                button.tap()
+                return
+            }
             app.swipeUp()
         }
         XCTAssertTrue(button.isHittable, title)
@@ -81,7 +88,9 @@ final class HomeFlowTests: XCTestCase {
 
     func testPrivacyChecklistReview() {
         app.tabBars.buttons["Protection"].tap()
-        openAction("Privacy Checks")
+        XCTAssertTrue(app.navigationBars["Protection"].waitForExistence(timeout: 10))
+        tapVisible(app.buttons["privacyChecksLink"].firstMatch, "Privacy Checks")
+        XCTAssertTrue(app.navigationBars["Privacy Checks"].waitForExistence(timeout: 10))
         openAction("Cross-site tracking")
         let mark = app.buttons["Mark as reviewed"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5))
@@ -139,12 +148,22 @@ final class HomeFlowTests: XCTestCase {
 
     private func setActivitySavingDisabled(_ disabled: Bool) {
         let toggle = app.switches["Don't Save Activity"].firstMatch
-        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10))
         let expected = disabled ? "1" : "0"
         if toggle.value as? String != expected {
-            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+            let control = toggle.switches.firstMatch
+            let target = control.exists ? control : toggle
+            XCTAssertTrue(target.isHittable)
+            target.tap()
+            let changed = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "value == %@", expected), object: toggle
+            )
+            XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
         }
-        XCTAssertEqual(toggle.value as? String, expected, app.debugDescription)
+        XCTAssertEqual(toggle.value as? String, expected)
+        let detail = disabled ? "Saving is off" : "Saved on this device"
+        let history = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", detail)).firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
     }
 
     func testProtectionAndSettingsNavigation() {

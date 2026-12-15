@@ -140,6 +140,7 @@ struct ProtectionView: View {
                         Text("Browser and app permissions")
                     }
                 }
+                .accessibilityIdentifier("privacyChecksLink")
             }
         }
         .navigationTitle("Protection")
