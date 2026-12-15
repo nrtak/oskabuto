@@ -2,27 +2,30 @@ import SwiftUI
 import CallKit
 
 struct RootView: View {
-    private enum Tab: Hashable { case home, protection, activity, settings }
+    private enum Tab: Hashable { case home, protection, tools, settings }
     @EnvironmentObject var state: AppState
     @EnvironmentObject private var notifications: ReviewNotificationDelegate
     @State private var selectedTab = Tab.home
-    @State private var protectionPath: [ProtectionRoute] = []
+    @State private var homePath: [ProtectionRoute] = []
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("welcomed") private var welcomed = false
     var body: some View {
         TabView(selection: $selectedTab) {
-            NavigationStack { HomeView() }.tabItem { Label("Home", systemImage: "house") }.tag(Tab.home)
-            NavigationStack(path: $protectionPath) {
+            NavigationStack(path: $homePath) {
+                HomeView().navigationDestination(for: ProtectionRoute.self) { $0.destination }
+            }.tabItem { Label("Home", systemImage: "house") }.tag(Tab.home)
+            NavigationStack {
                 ProtectionView().navigationDestination(for: ProtectionRoute.self) { $0.destination }
             }.tabItem { Label("Protection", systemImage: "shield") }.tag(Tab.protection)
-            NavigationStack { ActivityView() }.tabItem { Label("Activity", systemImage: "clock") }.tag(Tab.activity)
+            NavigationStack { ToolsView() }.tabItem { Label("Tools", systemImage: "square.grid.2x2") }.tag(Tab.tools)
             NavigationStack { SettingsView() }.tabItem { Label("Settings", systemImage: "gearshape") }.tag(Tab.settings)
         }.tint(.blue)
-        .task { state.refreshCalls() }
+        .task { state.refreshProtection() }
         .onChange(of: notifications.reviewRequested && welcomed, initial: true) { _, ready in
             guard ready else { return }
-            selectedTab = .protection
-            protectionPath = [.review]
+            state.reviewed.removeAll()
+            selectedTab = .home
+            homePath = ProtectionRoute.openingReview(from: homePath)
             notifications.reviewRequested = false
         }
         .sheet(isPresented: Binding(get: { !welcomed }, set: { if !$0 { welcomed = true } })) {
@@ -48,7 +51,7 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 state.reloadLocalData()
-                state.refreshCalls()
+                state.refreshProtection()
             }
         }
         .alert("Kabuto", isPresented: Binding(get: { !state.notice.isEmpty }, set: { if !$0 { state.notice = "" } })) { Button("OK") { state.notice = "" } } message: { Text(state.notice) }
@@ -72,6 +75,9 @@ struct CallsView: View {
                     }
                 }
                 Button("Refresh status") { state.refreshCalls() }
+                if state.callReload == .retryNeeded && !state.callsUnavailable {
+                    Button("Retry loading call rules") { state.reloadCallRules() }
+                }
                 DisclosureGroup("Check in Settings") {
                     SettingsSteps(steps: ["Open Phone settings.", "Tap Call Blocking & Identification.", "Turn on Kabuto."])
                 }
@@ -90,7 +96,7 @@ struct CallsView: View {
                         number = ""; label = ""; blocked = false
                     }
                 }
-            }.disabled(state.callsUnavailable)
+            }.disabled(state.callsUnavailable || state.callReload == .updating)
             if state.callsUnavailable {
                 Section("Your numbers") {
                     Text("Your saved numbers could not be read. Unlock your device and try again.")
@@ -112,9 +118,10 @@ struct CallsView: View {
                     }
                 }
                     .onDelete { offsets in var entries = state.calls; entries.remove(atOffsets: offsets); state.saveCalls(entries) }
-            } }
+            }.disabled(state.callReload == .updating) }
             if state.previousCallList != nil && !state.callsUnavailable {
                 Button("Undo last change", systemImage: "arrow.uturn.backward") { state.undoCallChange() }
+                    .disabled(state.callReload == .updating)
             }
             Text("Call Protection uses the numbers you add here. Live Caller ID and reputation lookups are unavailable.").font(.caption)
         }.navigationTitle("Call Protection")
@@ -169,16 +176,19 @@ private struct EditCallRule: View {
     }
 }
 
-struct MessageDemoView: View {
+struct MessageFilterView: View {
     var body: some View {
         Form {
-            StatusLabel(status: .unverified("Message filter not verified"))
-            DisclosureGroup("Check in Settings") {
+            Section("Check in Settings") {
                 SettingsSteps(steps: ["Open Messages settings.", "Find the settings for unknown senders or text message filtering.", "Select Kabuto as the SMS filter."])
             }
-            NavigationLink("Check a message") { SafetyToolView(tool: .message) }
-            Text("Applies to eligible SMS and MMS from unknown senders. Filtering runs on your device.").font(.footnote)
-        }.navigationTitle("Message Filter")
+            GuidedReviewButton(check: .messages)
+            Section {
+                NavigationLink("Check a message") { SafetyToolView(tool: .message) }
+            } footer: {
+                Text("Filtering runs on your device for eligible SMS and MMS from unknown senders.")
+            }
+        }.navigationTitle("Message Filter").navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -190,7 +200,7 @@ private struct CheckDraft<Result> {
 }
 
 struct SafetyToolView: View {
-    enum Tool { case linkAndMessage, message, qr }
+    enum Tool { case linkAndMessage, link, message, qr }
     private enum Mode: Hashable { case link, message }
     var tool = Tool.linkAndMessage
     @State private var mode = Mode.link
@@ -354,7 +364,7 @@ struct ActivityView: View {
                 }
             }
         }
-        .navigationTitle("Activity").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("Activity history").navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Delete all saved checks?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete all activity", role: .destructive) { state.clear() }
         }
@@ -366,9 +376,25 @@ struct SettingsView: View {
     @State private var selectedDays: Int?
     var body: some View {
         Form {
-            Section("Activity history") {
+            Section {
                 Toggle("Don't Save Activity", isOn: Binding(get: { state.dontSave }, set: state.setDontSave))
-                Text("Turning this on deletes existing activity. Call list and preferences remain so protection still works.").font(.caption)
+                NavigationLink {
+                    ActivityView()
+                } label: {
+                    Label {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Activity history")
+                            Text(state.activityUnavailable ? "History unavailable" : (state.dontSave ? "Saving is off" : "Saved on this device"))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    } icon: {
+                        Image(systemName: "clock.arrow.circlepath")
+                    }
+                }
+            } header: {
+                Text("Privacy")
+            } footer: {
+                Text("Only link and QR result summaries can be saved. Turning on Don’t Save Activity deletes saved history.")
             }
             Section("Protection Review") {
                 Picker("Remind me", selection: Binding(get: { selectedDays ?? state.cadence }, set: { selectedDays = $0 })) {
@@ -384,8 +410,7 @@ struct SettingsView: View {
                 Text("Tap to apply your choice. Delivery depends on your notification settings.").font(.caption)
             }.disabled(state.schedulingReview)
             Section { Text("No accounts, ads, analytics, breach searches, reverse lookup, or cloud history.") }
-        }.navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
-        .onDisappear { selectedDays = nil }
+        }.navigationTitle("Settings")
     }
 }
 
@@ -440,7 +465,7 @@ struct PrivacyChecksView: View {
     }
 }
 
-private struct KabutoPrimaryAction: ViewModifier {
+struct KabutoPrimaryAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @ViewBuilder func body(content: Content) -> some View {

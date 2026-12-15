@@ -53,6 +53,7 @@ for name in target_ids:
     sources += [ROOT / 'Shared' / file for file in (['CallStore.swift', 'SafetyEngine.swift', 'AppleReleaseCatalog.swift'] if is_app else ['CallStore.swift'] if name == 'CallDirectory' else ['SafetyEngine.swift'])]
     refs, builds = [], []
     if name in ['PrivacyGuard', 'ShareLink']:
+        sources.append(ROOT / 'Shared' / 'ProtectionStatus.swift')
         sources.append(ROOT / 'Shared' / 'CheckResultSection.swift')
     for file in sources:
         path = file.relative_to(ROOT).as_posix()

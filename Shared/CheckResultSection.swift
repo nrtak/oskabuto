@@ -1,15 +1,5 @@
 import SwiftUI
 
-enum CheckStatus: Equatable {
-    case verified(String), attention(String), unverified(String), pending(String)
-
-    var text: String {
-        switch self {
-        case .verified(let value), .attention(let value), .unverified(let value), .pending(let value): return value
-        }
-    }
-}
-
 struct StatusLabel: View {
     let status: CheckStatus
     @Environment(\.colorScheme) private var scheme
@@ -21,9 +11,15 @@ struct StatusLabel: View {
         case .verified:
             symbol = "checkmark.circle.fill"
             color = scheme == .dark ? .green : Color(red: 0.05, green: 0.40, blue: 0.21)
-        case .attention, .unverified:
+        case .attention:
             symbol = "xmark.circle.fill"
             color = scheme == .dark ? Color(red: 1, green: 0.48, blue: 0.45) : Color(red: 0.69, green: 0.13, blue: 0.15)
+        case .unverified:
+            symbol = "exclamationmark.circle.fill"
+            color = scheme == .dark ? .orange : Color(red: 0.57, green: 0.30, blue: 0.01)
+        case .reviewed:
+            symbol = "person.crop.circle"
+            color = .secondary
         case .pending:
             symbol = "clock"
             color = .secondary
@@ -82,7 +78,11 @@ struct CheckResultSection: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("qrTextPreview")
             }
-            StatusLabel(status: result.suspicious ? .attention(result.title) : .unverified("Site safety not verified")).font(.headline)
+            if result.destination == nil {
+                StatusLabel(status: .unverified(result.title)).font(.headline)
+            } else {
+                StatusLabel(status: result.suspicious ? .attention(result.title) : .unverified("Site safety not verified")).font(.headline)
+            }
             if !result.suspicious { Text(result.title) }
             ForEach(result.reasons, id: \.self) { reason in Text(reason) }
         } header: {

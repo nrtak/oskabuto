@@ -1,5 +1,6 @@
 import SwiftUI
 import CallKit
+import LocalAuthentication
 import UserNotifications
 
 struct ActivityItem: Codable, Identifiable {
@@ -13,10 +14,17 @@ struct ActivityItem: Codable, Identifiable {
     @Published private(set) var activityUnavailable = false
     @Published private(set) var calls: [CallEntry] = []
     @Published private(set) var previousCallList: [CallEntry]?
-    private var callRevision = UUID()
     @Published private(set) var callsUnavailable = false
-    @Published var callStatus = CheckStatus.pending("Checking…")
-    @Published private(set) var callFilterEnabled: Bool?
+    @Published private var directoryState = CallDirectoryState.checking
+    @Published private(set) var callReload: CallDirectoryState.Reload =
+        UserDefaults.standard.bool(forKey: "callReloadPending") ? .retryNeeded : .idle
+    var callStatus: CheckStatus {
+        directoryState.status(reload: callReload, readable: !callsUnavailable, hasRules: !calls.isEmpty)
+    }
+    @Published private(set) var passcodeStatus = CheckStatus.pending("Checking…")
+    @Published var reviewed: Set<GuidedCheck> = []
+    @Published private(set) var customDNS = ""
+    private var statusRequest = UUID()
     @Published var notice = ""
     @Published private(set) var dontSave: Bool
     @Published private(set) var cadence: Int
@@ -33,7 +41,24 @@ struct ActivityItem: Codable, Identifiable {
         var values = URLResourceValues(); values.isExcludedFromBackup = true
         try? excluded.setResourceValues(values)
         activityURL = directory.appendingPathComponent("activity.json")
+        if let saved = UserDefaults.standard.string(forKey: "dnsCustom") {
+            let trimmed = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+            if DNSProfile.validatedURL(trimmed) != nil { customDNS = trimmed }
+            else { UserDefaults.standard.removeObject(forKey: "dnsCustom") }
+        }
         reloadLocalData()
+    }
+
+    func editCustomDNS(_ text: String) {
+        guard text != customDNS else { return }
+        customDNS = text
+        reviewed.remove(.web)
+        let endpoint = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if DNSProfile.validatedURL(endpoint) != nil {
+            UserDefaults.standard.set(endpoint, forKey: "dnsCustom")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "dnsCustom")
+        }
     }
 
     func reloadLocalData() {
@@ -82,7 +107,7 @@ struct ActivityItem: Codable, Identifiable {
             }
         } catch {
             activityUnavailable = true
-            notice = "Activity saving is off. Couldn’t remove the previous history. Unlock your device and retry in Activity."
+            notice = "Activity saving is off. Couldn’t remove the previous history. Unlock your device and retry in Settings → Activity history."
         }
     }
 
@@ -106,14 +131,29 @@ struct ActivityItem: Codable, Identifiable {
             activityUnavailable = false
         } catch { notice = "Could not delete local activity: \(error.localizedDescription)" }
     }
+    func refreshProtection() {
+        var error: NSError?
+        if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            passcodeStatus = .verified("Passcode set · verified")
+        } else {
+            passcodeStatus = (error as? LAError)?.code == .passcodeNotSet
+                ? .attention("No passcode set") : .unverified("Passcode not verified")
+        }
+        refreshCalls()
+    }
+
     func refreshCalls() {
+        let request = UUID()
+        statusRequest = request
+        if directoryState == .enabled { directoryState = .checking }
         CXCallDirectoryManager.sharedInstance.getEnabledStatusForExtension(withIdentifier: Self.extensionID) { status, error in
             Task { @MainActor in
-                self.callFilterEnabled = error == nil && status != .unknown ? status == .enabled : nil
-                switch self.callFilterEnabled {
-                case true: self.callStatus = .verified("Enabled · verified")
-                case false: self.callStatus = .attention("Call Protection is off")
-                default: self.callStatus = .unverified("Not verified")
+                guard request == self.statusRequest else { return }
+                guard error == nil else { self.directoryState = .unknown; return }
+                switch status {
+                case .enabled: self.directoryState = .enabled
+                case .disabled: self.directoryState = .disabled
+                default: self.directoryState = .unknown
                 }
             }
         }
@@ -124,24 +164,35 @@ struct ActivityItem: Codable, Identifiable {
     }
 
     @discardableResult func saveCalls(_ entries: [CallEntry]) -> Bool {
-        guard !callsUnavailable else { return false }
+        guard !callsUnavailable, callReload != .updating else { return false }
         do {
             let ordered = entries.sorted { $0.number < $1.number }
-            guard ordered != calls else { return true }
+            guard ordered != calls else {
+                if callReload == .retryNeeded { reloadCallRules() }
+                return true
+            }
             try CallStore.write(ordered)
             previousCallList = calls
             calls = ordered
-            let revision = UUID()
-            callRevision = revision
-            CXCallDirectoryManager.sharedInstance.reloadExtension(withIdentifier: Self.extensionID) { error in
-                Task { @MainActor in
-                    guard self.callRevision == revision else { return }
-                    if let error { self.notice = "Saved locally. iOS could not reload the list: \(error.localizedDescription)" }
-                    self.refreshCalls()
-                }
-            }
+            reloadCallRules()
             return true
         } catch { notice = "Call list not saved: \(error.localizedDescription)"; return false }
+    }
+
+    func reloadCallRules() {
+        guard !callsUnavailable, callReload != .updating else { return }
+        callReload = .updating
+        UserDefaults.standard.set(true, forKey: "callReloadPending")
+        CXCallDirectoryManager.sharedInstance.reloadExtension(withIdentifier: Self.extensionID) { error in
+            Task { @MainActor in
+                self.refreshCalls()
+                self.callReload = error == nil ? .idle : .retryNeeded
+                UserDefaults.standard.set(error != nil, forKey: "callReloadPending")
+                if error != nil {
+                    self.notice = "Your changes were saved on this device. Check that Call Protection is on, then retry loading the rules."
+                }
+            }
+        }
     }
     func scheduleReview(every days: Int, announce: Bool = true) async {
         guard !schedulingReview, [0, 1, 7, 30].contains(days) else { return }
@@ -156,7 +207,7 @@ struct ActivityItem: Codable, Identifiable {
                 guard try await center.requestAuthorization(options: [.alert, .sound]) else { notice = "Allow notifications in Settings to receive reminders."; return }
                 let content = UNMutableNotificationContent()
                 content.title = "Protection Review"
-                content.body = "Review your screen lock, call filtering, and browser privacy."
+                content.body = "Review your passcode, call and message filters, and web protection."
                 content.sound = .default
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: Double(days) * 86400, repeats: true)
                 try await center.add(.init(identifier: ReviewNotificationDelegate.reminderID, content: content, trigger: trigger))

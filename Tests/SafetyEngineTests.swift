@@ -2,6 +2,15 @@ import XCTest
 @testable import PrivacyGuardCore
 
 final class SafetyEngineTests: XCTestCase {
+    func testMultiplePastedAddressesDoNotGetASingleDestinationResult() {
+        for separator in [" ", "\n", "\t"] {
+            let result = SafetyEngine.check("https://example.org/path" + separator + "https://example.com")
+            XCTAssertNil(result.destination)
+            XCTAssertTrue(result.suspicious)
+        }
+        XCTAssertEqual(SafetyEngine.check("  https://example.org/path%20name\n").destination, "example.org")
+    }
+
     func testOrdinaryHTTPSHasNoWarningButRemainsUnverified() {
         let result = SafetyEngine.check("https://example.com/path")
         XCTAssertFalse(result.suspicious)

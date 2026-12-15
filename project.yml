@@ -74,7 +74,7 @@ targets:
   ShareLink:
     type: app-extension
     platform: iOS
-    sources: [Extensions/ShareLink, Shared/SafetyEngine.swift, Shared/CheckResultSection.swift]
+    sources: [Extensions/ShareLink, Shared/SafetyEngine.swift, Shared/ProtectionStatus.swift, Shared/CheckResultSection.swift]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.privacyguard.PrivacyGuard.ShareLink

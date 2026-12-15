@@ -22,10 +22,12 @@ struct MessageCheck {
 
 enum SafetyEngine {
     static func check(_ input: String) -> SafetyResult {
-        guard let url = URL(string: input.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.contains(where: { $0.isWhitespace }),
+              let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
               let host = url.host, !host.isEmpty else {
-            return .init(destination: nil, title: "Unverified content", reasons: ["This content has no complete HTTP or HTTPS destination."], suspicious: true)
+            return .init(destination: nil, title: "Unverified content", reasons: ["Enter one complete HTTP or HTTPS address without spaces."], suspicious: true)
         }
         var reasons: [String] = []
         if scheme == "http" { reasons.append("Connection is not encrypted with HTTPS.") }

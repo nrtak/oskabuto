@@ -32,14 +32,19 @@ enum DNSChoice: String, CaseIterable, Identifiable {
 struct DNSView: View {
     @EnvironmentObject var state: AppState
     @AppStorage("dnsChoice") private var stored = DNSChoice.system.rawValue
-    @AppStorage("dnsCustom") private var custom = ""
-    @State private var profile: URL?
+    @State private var profile: (endpoint: String, file: URL)?
     private var choice: DNSChoice { DNSChoice(rawValue: stored) ?? .system }
+    private var endpoint: String {
+        choice == .custom ? state.customDNS.trimmingCharacters(in: .whitespacesAndNewlines) : choice.endpoint
+    }
+    private var invalidCustom: Bool { choice == .custom && DNSProfile.validatedURL(endpoint) == nil }
     var body: some View {
         Form {
             Section("1. Choose provider") {
                 ForEach(DNSChoice.allCases) { option in
                     Button {
+                        guard choice != option else { return }
+                        state.reviewed.remove(.web)
                         stored = option.rawValue
                     } label: {
                         HStack {
@@ -55,8 +60,14 @@ struct DNSView: View {
                 }
                 Text(choice.explanation)
                 if choice == .custom {
-                    TextField("https://resolver.example/dns-query", text: $custom)
+                    TextField("https://resolver.example/dns-query", text: Binding(
+                        get: { state.customDNS }, set: state.editCustomDNS
+                    ))
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .accessibilityIdentifier("customDNSInput")
+                    if invalidCustom {
+                        Text("Enter a valid HTTPS DNS address to finish your review.").font(.footnote)
+                    }
                 }
             }
             if choice == .system {
@@ -68,12 +79,12 @@ struct DNSView: View {
                 }
             } else {
                 Section("2. Create profile") {
-                    if let profile {
+                    if let profile, profile.endpoint == endpoint {
                         StatusLabel(status: .verified("Profile created"))
-                        ShareLink("Export setup profile", item: profile)
+                        ShareLink("Export setup profile", item: profile.file)
                     } else {
                         Button("Create setup profile") {
-                            do { profile = try DNSProfile.create(name: choice.rawValue, endpoint: choice == .custom ? custom.trimmingCharacters(in: .whitespacesAndNewlines) : choice.endpoint) }
+                            do { profile = (endpoint, try DNSProfile.create(name: choice.rawValue, endpoint: endpoint)) }
                             catch { state.notice = error.localizedDescription }
                         }
                     }
@@ -83,18 +94,25 @@ struct DNSView: View {
                     SettingsSteps(steps: ["Export using Save to Files.", "Open the saved profile.", "In Settings, tap Profile Downloaded.", "Review the unsigned Kabuto profile and tap Install."])
                 }
             }
-        }.navigationTitle("Web Protection")
+            GuidedReviewButton(check: .web)
+                .disabled(invalidCustom)
+        }.navigationTitle("Web Protection").navigationBarTitleDisplayMode(.inline)
         .onChange(of: stored) { _, _ in profile = nil }
-        .onChange(of: custom) { _, _ in profile = nil }
+        .onChange(of: state.customDNS) { _, _ in profile = nil }
     }
 }
 
 enum DNSProfile {
-    static func create(name: String, endpoint: String) throws -> URL {
+    static func validatedURL(_ endpoint: String) -> URL? {
         guard !endpoint.contains(where: { $0.isWhitespace }), let url = URL(string: endpoint),
               url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
               url.port.map({ (1...65535).contains($0) }) ?? true,
-              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil else {
+              url.user == nil, url.password == nil, url.fragment == nil, url.query == nil else { return nil }
+        return url
+    }
+
+    static func create(name: String, endpoint: String) throws -> URL {
+        guard let url = validatedURL(endpoint) else {
             throw NSError(domain: "DNSProfile", code: 1, userInfo: [NSLocalizedDescriptionKey: "Enter a valid HTTPS DNS address without credentials, a query, or a fragment."])
         }
         let payload: [String: Any] = [

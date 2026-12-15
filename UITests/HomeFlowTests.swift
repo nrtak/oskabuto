@@ -10,14 +10,29 @@ final class HomeFlowTests: XCTestCase {
         app.launch()
     }
 
-    private func openHomeAction(_ title: String) {
+    private func openAction(_ title: String) {
         let button = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", title)).firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 6), title)
+        for _ in 0..<3 {
+            if button.waitForExistence(timeout: 2) && button.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(button.isHittable, title)
         button.tap()
     }
 
+    private func openHistory() {
+        app.tabBars.buttons["Settings"].tap()
+        openAction("Activity history")
+        XCTAssertTrue(app.navigationBars["Activity history"].waitForExistence(timeout: 5))
+    }
+
+    private func backToSettings() {
+        app.navigationBars["Activity history"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+    }
+
     func testEditingLinkRemovesPreviousResult() {
-        openHomeAction("Check a link")
+        openAction("Check a link")
         let field = app.descendants(matching: .any)["checkerInput"].firstMatch
         field.tap()
         field.typeText("https://example.org")
@@ -31,8 +46,24 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertFalse(destination.exists)
     }
 
+    func testMessageCheckerKeepsMessagesOutOfEnabledActivity() {
+        app.tabBars.buttons["Settings"].tap()
+        setActivitySavingDisabled(false)
+        app.tabBars.buttons["Tools"].tap()
+        openAction("Message Checker")
+        let input = app.descendants(matching: .any)["messageInput"].firstMatch
+        input.tap()
+        input.typeText("Urgent: send gift cards")
+        app.buttons["Check message"].tap()
+        XCTAssertTrue(app.staticTexts["Possible scam"].waitForExistence(timeout: 5))
+        openHistory()
+        XCTAssertTrue(app.staticTexts["No checks saved yet"].waitForExistence(timeout: 5))
+        backToSettings()
+        setActivitySavingDisabled(true)
+    }
+
     func testManualQRAndPrivateActivity() {
-        openHomeAction("Scan a QR code")
+        openAction("Scan a QR code")
         app.buttons["Scan with camera"].tap()
         let manual = app.buttons["Enter QR contents"]
         XCTAssertTrue(manual.waitForExistence(timeout: 6))
@@ -44,15 +75,14 @@ final class HomeFlowTests: XCTestCase {
         app.buttons["Check locally"].tap()
         XCTAssertTrue(app.staticTexts["Unverified content"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(app.staticTexts["qrTextPreview"].label, "hello")
-        app.tabBars.buttons["Activity"].tap()
+        openHistory()
         XCTAssertTrue(app.staticTexts["Activity saving is off"].waitForExistence(timeout: 5))
     }
 
     func testPrivacyChecklistReview() {
-        XCTAssertTrue(app.staticTexts["Safety Tools"].exists)
-        XCTAssertTrue(app.staticTexts["Device Security"].exists)
-        openHomeAction("Privacy Checks")
-        openHomeAction("Cross-site tracking")
+        app.tabBars.buttons["Protection"].tap()
+        openAction("Privacy Checks")
+        openAction("Cross-site tracking")
         let mark = app.buttons["Mark as reviewed"]
         XCTAssertTrue(mark.waitForExistence(timeout: 5))
         mark.tap()
@@ -62,28 +92,28 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertTrue(mark.exists)
     }
 
-    func testDeviceAndNetworkCardsReturnToHome() {
-        let homeHeading = app.staticTexts["Kabuto Mobile Security"]
-        for (action, screen) in [("Check this device", "Device Security"), ("Network Check", "Network Check")] {
-            XCTAssertTrue(homeHeading.waitForExistence(timeout: 5))
-            openHomeAction(action)
+    func testDeviceAndNetworkReturnToProtection() {
+        app.tabBars.buttons["Protection"].tap()
+        for screen in ["Device Security", "Network Check"] {
+            XCTAssertTrue(app.navigationBars["Protection"].waitForExistence(timeout: 5))
+            openAction(screen)
             let bar = app.navigationBars[screen]
             XCTAssertTrue(bar.waitForExistence(timeout: 5))
             bar.buttons.element(boundBy: 0).tap()
         }
-        XCTAssertTrue(homeHeading.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Protection"].waitForExistence(timeout: 5))
     }
 
     func testOptingOutClearsSavedActivityAcrossLaunches() {
         app.tabBars.buttons["Settings"].tap()
         setActivitySavingDisabled(false)
         app.tabBars.buttons["Home"].tap()
-        openHomeAction("Check a link")
+        openAction("Check a link")
         let field = app.descendants(matching: .any)["checkerInput"].firstMatch
         field.tap()
         field.typeText("https://example.org")
         app.buttons["Check locally"].tap()
-        app.tabBars.buttons["Activity"].tap()
+        openHistory()
         let saved = app.descendants(matching: .any)["activitySummary"].firstMatch
         XCTAssertTrue(saved.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(saved.label, "Link check: No local warning found")
@@ -91,19 +121,19 @@ final class HomeFlowTests: XCTestCase {
         app.terminate()
         app.launchArguments = ["-welcomed", "YES"]
         app.launch()
-        app.tabBars.buttons["Activity"].tap()
+        openHistory()
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
-        app.tabBars.buttons["Settings"].tap()
+        backToSettings()
         setActivitySavingDisabled(true)
         app.terminate()
         app.launch()
-        app.tabBars.buttons["Activity"].tap()
+        openHistory()
         XCTAssertTrue(app.staticTexts["Activity saving is off"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Settings"].tap()
+        backToSettings()
         setActivitySavingDisabled(false)
-        app.tabBars.buttons["Activity"].tap()
+        openHistory()
         XCTAssertTrue(app.staticTexts["No checks saved yet"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["Settings"].tap()
+        backToSettings()
         setActivitySavingDisabled(true)
     }
 
@@ -120,7 +150,7 @@ final class HomeFlowTests: XCTestCase {
     func testProtectionAndSettingsNavigation() {
         app.tabBars.buttons["Protection"].tap()
         for (name, destination) in [("Call Protection", "Call Protection"), ("Message Filter", "Message Filter"), ("Web Protection", "Web Protection")] {
-            openHomeAction(name)
+            openAction(name)
             XCTAssertTrue(app.navigationBars[destination].waitForExistence(timeout: 5))
             if name == "Call Protection" { XCTAssertTrue(app.buttons["Open call blocking settings"].exists) }
             app.navigationBars.buttons.element(boundBy: 0).tap()
@@ -130,19 +160,67 @@ final class HomeFlowTests: XCTestCase {
     }
 
     func testProtectionReviewOpensEachCheck() {
-        app.tabBars.buttons["Protection"].tap()
-        openHomeAction("Protection Review")
-        for (action, screen) in [("Check screen lock", "Device Security"), ("Review call filtering", "Call Protection"), ("Review browser privacy", "Privacy Checks")] {
-            openHomeAction(action)
+        XCTAssertTrue(app.staticTexts["Kabuto Mobile Security"].waitForExistence(timeout: 5))
+        openAction("Review Protection")
+        for screen in ["Call Protection", "Device Security", "Message Filter", "Web Protection"] {
+            openAction(screen)
             let bar = app.navigationBars[screen]
             XCTAssertTrue(bar.waitForExistence(timeout: 5))
             bar.buttons.element(boundBy: 0).tap()
-            XCTAssertTrue(app.navigationBars["Protection Review"].exists)
+            XCTAssertTrue(app.navigationBars["Review Protection"].waitForExistence(timeout: 5))
+        }
+    }
+
+    func testGuidedMessageReviewUpdatesHomeAndCanBeUndone() {
+        openAction("Review Protection")
+        openAction("Message Filter")
+        openAction("Mark as reviewed")
+        let review = app.navigationBars["Review Protection"]
+        XCTAssertTrue(review.waitForExistence(timeout: 5))
+        review.buttons.element(boundBy: 0).tap()
+        let detail = app.staticTexts["reviewDetail"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertFalse(detail.label.contains("Message Filter"))
+        XCTAssertTrue(detail.label.contains("Web Protection"))
+        app.tabBars.buttons["Protection"].tap()
+        openAction("Message Filter")
+        openAction("Undo review")
+        app.tabBars.buttons["Home"].tap()
+        XCTAssertTrue(detail.waitForExistence(timeout: 5))
+        XCTAssertTrue(detail.label.contains("Message Filter"))
+    }
+
+    func testChangingWebProviderClearsManualReview() {
+        app.tabBars.buttons["Protection"].tap()
+        openAction("Web Protection")
+        app.buttons["System Default"].tap()
+        openAction("Mark as reviewed")
+        openAction("Web Protection")
+        let undo = app.buttons["Undo review"]
+        for _ in 0..<3 {
+            if undo.waitForExistence(timeout: 2) && undo.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(undo.isHittable)
+        if !app.buttons["Quad9 Secure"].isHittable { app.swipeDown() }
+        app.buttons["Quad9 Secure"].tap()
+        openAction("Mark as reviewed")
+        XCTAssertTrue(app.navigationBars["Protection"].waitForExistence(timeout: 5))
+    }
+
+    func testToolsOpensEachChecker() {
+        app.tabBars.buttons["Tools"].tap()
+        for (name, screen) in [("Link Checker", "Link Checker"), ("Message Checker", "Check a message"), ("QR Safety Scanner", "QR Safety Scanner")] {
+            openAction(name)
+            let bar = app.navigationBars[screen]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            bar.buttons.element(boundBy: 0).tap()
+            XCTAssertTrue(app.navigationBars["Tools"].waitForExistence(timeout: 5))
         }
     }
 
     func testMessageCheckExplainsTheWarning() {
-        openHomeAction("Check a link or message")
+        openAction("Check a link or message")
         app.segmentedControls.buttons["Message"].tap()
         let input = app.descendants(matching: .any)["messageInput"].firstMatch
         input.tap()
@@ -153,7 +231,7 @@ final class HomeFlowTests: XCTestCase {
     }
 
     func testSwitchingCheckModesPreservesDraftsAndResults() {
-        openHomeAction("Check a link or message")
+        openAction("Check a link or message")
         let url = "https://example.org"
         let link = app.descendants(matching: .any)["checkerInput"].firstMatch
         link.tap()
@@ -180,7 +258,7 @@ final class HomeFlowTests: XCTestCase {
 
     func testProvidersAreVisibleAndSelectable() {
         app.tabBars.buttons["Protection"].tap()
-        openHomeAction("Web Protection")
+        openAction("Web Protection")
         for provider in ["Quad9 Secure", "Cloudflare Malware Blocking", "Cloudflare 1.1.1.1", "Google Public DNS", "System Default", "Custom DNS"] {
             XCTAssertTrue(app.buttons[provider].exists, provider)
         }
@@ -193,7 +271,7 @@ final class HomeFlowTests: XCTestCase {
         app.launchArguments += ["-dnsChoice", "Quad9 Secure"]
         app.launch()
         app.tabBars.buttons["Protection"].tap()
-        openHomeAction("Web Protection")
+        openAction("Web Protection")
         app.buttons["Create setup profile"].tap()
         XCTAssertTrue(app.staticTexts["Profile created"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Export setup profile"].exists)
@@ -208,10 +286,19 @@ final class HomeFlowTests: XCTestCase {
 
     func testCustomDNSRejectsAnOutOfRangePort() {
         app.terminate()
-        app.launchArguments += ["-dnsChoice", "Custom DNS", "-dnsCustom", "https://example.org:65536/dns-query"]
+        app.launchArguments += ["-dnsChoice", "Custom DNS", "-dnsCustom", ""]
         app.launch()
         app.tabBars.buttons["Protection"].tap()
-        openHomeAction("Web Protection")
+        openAction("Web Protection")
+        let address = app.textFields["customDNSInput"]
+        for _ in 0..<3 {
+            if address.isHittable { break }
+            app.swipeUp()
+        }
+        address.tap()
+        address.typeText("https://example.org:65536/dns-query")
+        XCTAssertEqual(address.value as? String, "https://example.org:65536/dns-query")
+        address.typeText("\n")
         let create = app.buttons["Create setup profile"]
         for _ in 0..<3 {
             if create.isHittable { break }
@@ -223,6 +310,13 @@ final class HomeFlowTests: XCTestCase {
         XCTAssertTrue(alert.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "valid HTTPS DNS address")).firstMatch.exists)
         alert.buttons["OK"].tap()
         XCTAssertFalse(app.buttons["Export setup profile"].exists)
+        let review = app.buttons["Mark as reviewed"]
+        for _ in 0..<4 {
+            if review.isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(review.exists)
+        XCTAssertFalse(review.isEnabled)
     }
 
     func testHomeWithLargeText() throws {

@@ -4,7 +4,7 @@ import SwiftUI
 
 struct DeviceSecurityView: View {
     @Environment(\.scenePhase) private var phase
-    @State private var passcode = CheckStatus.pending("Checking…")
+    @EnvironmentObject private var state: AppState
     @State private var biometricName = "Biometrics"
     @State private var biometrics = CheckStatus.pending("Checking…")
     @State private var releaseResult: CheckStatus?
@@ -13,8 +13,11 @@ struct DeviceSecurityView: View {
     var body: some View {
         List {
             Section("Screen lock") {
-                LabeledContent("Device passcode") { StatusLabel(status: passcode) }
+                LabeledContent("Device passcode") { StatusLabel(status: state.passcodeStatus) }
                 LabeledContent(biometricName) { StatusLabel(status: biometrics) }
+                DisclosureGroup("Review screen lock in Settings") {
+                    SettingsSteps(steps: ["Open Settings and search for Passcode.", "Review your passcode and biometric options."])
+                }
             }
             Section("Software update") {
                 LabeledContent("Installed version", value: "\(UIDevice.current.systemName) \(UIDevice.current.systemVersion)")
@@ -41,12 +44,6 @@ struct DeviceSecurityView: View {
 
     private func refreshLock() {
         let context = LAContext()
-        var error: NSError?
-        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
-            passcode = .verified("Set · verified")
-        } else {
-            passcode = (error as? LAError)?.code == .passcodeNotSet ? .attention("No passcode set") : .unverified("Not verified")
-        }
         var biometricError: NSError?
         let available = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &biometricError)
         switch context.biometryType {
